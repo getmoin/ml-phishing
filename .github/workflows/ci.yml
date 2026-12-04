@@ -1,0 +1,157 @@
+# CI for the phishing detector.
+# Every push / PR: retrain from scratch -> quality gate -> export champion -> drift check
+# -> API tests -> build the Docker image (tagged with the commit SHA) -> smoke-test the container.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:        # "Run workflow" button in the Actions tab
+
+permissions:
+  contents: read
+
+concurrency:                # a newer push cancels the older run on the same branch
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.11"
+  MLFLOW_TRACKING_URI: sqlite:///mlflow.db
+
+jobs:
+  # ---------------------------------------------------------------- 1. model
+  train-and-gate:
+    name: Train, gate, export, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # The OpenML dataset is downloaded by train.py; caching it avoids a flaky
+      # network call on every run.
+      - name: Cache OpenML dataset
+        uses: actions/cache@v4
+        with:
+          path: ~/scikit_learn_data
+          key: openml-4534-v1
+
+      - name: Train (baseline + XGBoost, log to MLflow, register, promote)
+        run: python src/train.py
+
+      - name: Quality gate (fails the pipeline if the model is below the bar)
+        run: python src/quality_gate.py
+
+      - name: Export champion to serve/
+        run: |
+          python src/export_model.py
+          ls -l serve/
+
+      - name: Drift check (PSI, normal vs simulated attacker shift)
+        run: python src/drift.py
+
+      - name: API tests
+        run: python -m pytest -q
+
+      - name: Write metrics to the run summary
+        if: always()
+        run: |
+          {
+            echo "## Model metrics (test set)"
+            echo ""
+            echo "| Metric | Value |"
+            echo "|---|---|"
+            if [ -f metrics.json ]; then
+              python -c "import json; [print(f'| {k} | {v:.4f} |') for k, v in json.load(open('metrics.json')).items()]"
+            else
+              echo "| (training did not finish) | - |"
+            fi
+            if [ -f serve/threshold.json ]; then
+              echo ""
+              echo "Threshold: \`$(cat serve/threshold.json)\` &nbsp; Model version: \`$(cat serve/model_version.txt)\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Hand the release artifact to the build job, and keep MLflow history for inspection
+      - name: Upload serving artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: serve-model
+          path: |
+            serve/model.json
+            serve/threshold.json
+            serve/model_version.txt
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload MLflow history and metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mlflow-run
+          path: |
+            metrics.json
+            mlflow.db
+            mlruns/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ---------------------------------------------------------------- 2. image
+  build-image:
+    name: Build and smoke-test Docker image
+    needs: train-and-gate          # only runs if the gate and tests passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download serving artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: serve-model
+          path: serve/
+
+      - name: Build image (tagged with the commit SHA for traceability)
+        run: docker build -t phishing-api:${{ github.sha }} serve/
+
+      - name: Smoke test the container
+        run: |
+          docker run -d --name api -p 8000:8000 phishing-api:${{ github.sha }}
+          for i in $(seq 1 30); do
+            curl -sf localhost:8000/health && break
+            sleep 1
+          done
+          echo
+          curl -sf localhost:8000/health | grep -q '"status":"ok"'
+
+          # One real prediction with every feature set to 1
+          FEATURES=$(docker exec api python -c "from xgboost import XGBClassifier as X; m=X(); m.load_model('model.json'); import json; print(json.dumps({'features': {f: 1 for f in m.get_booster().feature_names}}))")
+          curl -sf -X POST localhost:8000/predict -H 'Content-Type: application/json' -d "$FEATURES" | tee /tmp/predict.json
+          echo
+          grep -q '"model_version"' /tmp/predict.json
+
+          # Bad input must be rejected with 422, not answered
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8000/predict -H 'Content-Type: application/json' -d '{"features": {}}')" = "422"
+
+          # Prometheus metrics endpoint is live
+          curl -sf localhost:8000/metrics/ | grep -q predict_requests_total
+          echo "Smoke test passed"
+
+      - name: Container logs
+        if: always()
+        run: docker logs api || true
+
+      # Production would add here: push to ECR, a deploy job behind a required
+      # approval (GitHub environment with reviewers), canary rollout, auto-rollback.

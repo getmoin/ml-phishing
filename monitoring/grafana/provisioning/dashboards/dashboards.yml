@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: phishing-mlops
+    folder: ""
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

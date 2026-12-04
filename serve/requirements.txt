@@ -1,0 +1,6 @@
+fastapi
+uvicorn[standard]
+xgboost>=2.0,<3
+scikit-learn>=1.5,<1.6
+pandas
+prometheus-client

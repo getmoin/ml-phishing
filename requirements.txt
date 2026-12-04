@@ -1,0 +1,13 @@
+pandas
+numpy
+scikit-learn>=1.5,<1.6
+xgboost>=2.0,<3
+mlflow>=2.15,<3
+sqlalchemy<2.1
+matplotlib
+fastapi
+uvicorn[standard]
+prometheus-client
+httpx
+pytest
+locust
