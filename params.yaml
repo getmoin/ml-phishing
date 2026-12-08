@@ -1,0 +1,23 @@
+# Every tunable value of the pipeline lives here. DVC tracks each section, so changing a
+# value re-runs only the stages that depend on it (e.g. train.max_depth -> train, register, ...).
+seed: 42
+
+ingest:
+  openml_id: 4534          # "Phishing Websites" dataset on OpenML
+
+preprocess:
+  positive_label: -1       # value of the dataset's `Result` column that means PHISHING
+  val_size: 0.15           # 70 / 15 / 15 train / validation / test
+  test_size: 0.15
+
+train:
+  max_depth: 6
+  n_estimators: 300
+  learning_rate: 0.1
+  subsample: 0.8           # each tree sees 80% of rows: reduces overfitting
+  colsample_bytree: 0.8    # each tree sees 80% of features: reduces overfitting
+  target_recall: 0.95      # security choice: catch at least 95% of phishing sites
+
+quality_gate:              # hard floor; the pipeline fails below these
+  test_pr_auc: 0.95
+  test_recall: 0.90

@@ -1,0 +1,88 @@
+# The training pipeline as a DAG. Run it with `dvc repro` (or `make pipeline`).
+# DVC hashes every dependency; a stage only re-runs when something it depends on changed.
+# Note: MLflow state (mlflow.db, mlruns/) is deliberately NOT an output here. DVC deletes a
+# stage's outputs before re-running it, which would wipe the registry history.
+stages:
+  ingest:                       # 1. download the raw dataset
+    cmd: python src/ingest.py
+    deps:
+      - src/ingest.py
+      - src/params.py
+    params:
+      - ingest
+    outs:
+      - data/raw.csv
+
+  preprocess:                   # 2. validate, label, split 70/15/15
+    cmd: python src/preprocess.py
+    deps:
+      - src/preprocess.py
+      - src/params.py
+      - data/raw.csv
+    params:
+      - seed
+      - preprocess
+    outs:
+      - data/train.csv
+      - data/val.csv
+      - data/test.csv
+
+  train:                        # 3. baseline + XGBoost, threshold, log to MLflow
+    cmd: python src/train.py
+    deps:
+      - src/train.py
+      - src/params.py
+      - data/train.csv
+      - data/val.csv
+      - data/test.csv
+    params:
+      - seed
+      - train
+    outs:
+      - reports/train.json
+    metrics:
+      - metrics.json:
+          cache: false          # small file, kept in git so metrics can be compared across commits
+
+  register:                     # 4. add a registry version, promote to champion if it wins
+    cmd: python src/register.py
+    deps:
+      - src/register.py
+      - reports/train.json
+    outs:
+      - reports/register.json
+
+  gate:                         # 5. fail the pipeline if the model is below the bar
+    cmd: python src/quality_gate.py
+    deps:
+      - src/quality_gate.py
+      - src/params.py
+      - metrics.json
+      - reports/register.json
+    params:
+      - quality_gate
+    outs:
+      - reports/quality_gate.json
+
+  export:                       # 6. champion model + threshold -> serve/
+    cmd: python src/export_model.py
+    deps:
+      - src/export_model.py
+      - reports/register.json
+      - reports/quality_gate.json   # only exports if the gate passed
+    outs:
+      - serve/model.json
+      - serve/threshold.json
+      - serve/model_version.txt
+
+  drift:                        # 7. PSI on normal vs simulated attacker traffic
+    cmd: python src/drift.py
+    deps:
+      - src/drift.py
+      - data/train.csv
+      - data/test.csv
+      - serve/model.json
+      - serve/threshold.json
+    metrics:
+      - reports/drift.json:
+          cache: false

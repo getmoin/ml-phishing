@@ -1,0 +1,13 @@
+{
+  "normal": {
+    "max_psi": 0.0028,
+    "drifted_features": 0,
+    "share_predicted_phishing": 0.4201
+  },
+  "simulated": {
+    "max_psi": 13.6616,
+    "drifted_features": 1,
+    "share_predicted_phishing": 0.6359,
+    "shifted_feature": "SSLfinal_State"
+  }
+}

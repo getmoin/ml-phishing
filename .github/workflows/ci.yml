@@ -1,6 +1,9 @@
 # CI for the phishing detector.
-# Every push / PR: retrain from scratch -> quality gate -> export champion -> drift check
-# -> API tests -> build the Docker image (tagged with the commit SHA) -> smoke-test the container.
+# Every push / PR:
+#   1. run the DVC pipeline: ingest -> preprocess -> train -> register -> quality gate
+#      -> export champion -> drift check
+#   2. API tests
+#   3. build the Docker image (tagged with the commit SHA) and smoke-test the container
 name: ci
 
 on:
@@ -40,7 +43,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      # The OpenML dataset is downloaded by train.py; caching it avoids a flaky
+      # The OpenML dataset is downloaded by the ingest stage; caching it avoids a flaky
       # network call on every run.
       - name: Cache OpenML dataset
         uses: actions/cache@v4
@@ -48,36 +51,28 @@ jobs:
           path: ~/scikit_learn_data
           key: openml-4534-v1
 
-      - name: Train (baseline + XGBoost, log to MLflow, register, promote)
-        run: python src/train.py
-
-      - name: Quality gate (fails the pipeline if the model is below the bar)
-        run: python src/quality_gate.py
-
-      - name: Export champion to serve/
-        run: |
-          python src/export_model.py
-          ls -l serve/
-
-      - name: Drift check (PSI, normal vs simulated attacker shift)
-        run: python src/drift.py
+      # The whole model pipeline is defined in dvc.yaml:
+      # ingest -> preprocess -> train -> register -> gate -> export -> drift
+      # A failing stage (e.g. the quality gate) fails this step and stops the pipeline.
+      - name: Run the DVC pipeline
+        run: dvc repro
 
       - name: API tests
         run: python -m pytest -q
 
-      - name: Write metrics to the run summary
+      - name: Write pipeline and metrics to the run summary
         if: always()
         run: |
           {
-            echo "## Model metrics (test set)"
+            echo "## Pipeline"
             echo ""
-            echo "| Metric | Value |"
-            echo "|---|---|"
-            if [ -f metrics.json ]; then
-              python -c "import json; [print(f'| {k} | {v:.4f} |') for k, v in json.load(open('metrics.json')).items()]"
-            else
-              echo "| (training did not finish) | - |"
-            fi
+            echo '```mermaid'
+            dvc dag --mermaid
+            echo '```'
+            echo ""
+            echo "## Model and drift metrics"
+            echo ""
+            dvc metrics show --md || echo "(no metrics: the pipeline did not get that far)"
             if [ -f serve/threshold.json ]; then
               echo ""
               echo "Threshold: \`$(cat serve/threshold.json)\` &nbsp; Model version: \`$(cat serve/model_version.txt)\`"
@@ -103,6 +98,8 @@ jobs:
           name: mlflow-run
           path: |
             metrics.json
+            reports/
+            dvc.lock
             mlflow.db
             mlruns/
           if-no-files-found: ignore

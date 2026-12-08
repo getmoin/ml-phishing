@@ -1,5 +1,6 @@
 """Detect data drift with the Population Stability Index (PSI) and show its effect on predictions."""
 import json
+import os
 
 import numpy as np
 import pandas as pd
@@ -29,9 +30,11 @@ def report(data, title):
     print(f"\n{title}")
     print(f"  max PSI: {max(scores.values()):.3f} | drifted features: {drifted or 'none'}")
     print(f"  share predicted phishing: {phishing_share:.1%}")
+    return {"max_psi": round(max(scores.values()), 4), "drifted_features": len(drifted),
+            "share_predicted_phishing": round(float(phishing_share), 4)}
 
 
-report(current, "Normal traffic (test set vs training data)")
+results = {"normal": report(current, "Normal traffic (test set vs training data)")}
 
 # Simulate attackers changing tactics: the model's most important feature
 # suddenly takes its rarest value on every request
@@ -40,4 +43,9 @@ top = importance.idxmax()
 rare_value = reference[top].value_counts().idxmin()
 shifted = current.copy()
 shifted[top] = rare_value
-report(shifted, f"Simulated drift: '{top}' is now always {rare_value}")
+results["simulated"] = report(shifted, f"Simulated drift: '{top}' is now always {rare_value}")
+results["simulated"]["shifted_feature"] = top
+
+os.makedirs("reports", exist_ok=True)
+with open("reports/drift.json", "w") as f:
+    json.dump(results, f, indent=2)

@@ -2,8 +2,10 @@
 PYTHON ?= python3.11
 VENV   := .venv
 PY     := $(VENV)/bin/python
+# DVC runs the stage commands ("python src/...") so the venv must be first on PATH
+DVC    := PATH="$(CURDIR)/$(VENV)/bin:$$PATH" $(VENV)/bin/dvc
 
-.PHONY: help setup train experiments ui gate export test serve up status load drift down clean
+.PHONY: help setup pipeline dag train experiments ui gate export test serve up status load drift down clean
 
 help:            ## List all commands
 	@grep -E '^[a-z]+:.*##' Makefile | awk -F':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
@@ -13,12 +15,18 @@ setup:           ## Create the virtual environment and install packages
 	$(PY) -m pip install --upgrade pip
 	$(PY) -m pip install -r requirements.txt
 
-train:           ## Train baseline + XGBoost, log to MLflow, register, maybe promote
-	$(PY) src/train.py
+pipeline:        ## Run the whole DVC pipeline (only stages whose inputs changed re-run)
+	$(DVC) repro
 
-experiments:     ## Two extra runs to see tracking and the promotion gate
-	$(PY) src/train.py --max-depth 2 --n-estimators 50
-	$(PY) src/train.py --max-depth 8 --learning-rate 0.05
+dag:             ## Draw the pipeline stages
+	$(DVC) dag
+
+train:           ## DVC: ingest, preprocess, train and register (maybe promote)
+	$(DVC) repro register
+
+experiments:     ## Two ad-hoc runs outside DVC to see tracking and the promotion gate
+	$(PY) src/train.py --max-depth 2 --n-estimators 50 && $(PY) src/register.py
+	$(PY) src/train.py --max-depth 8 --learning-rate 0.05 && $(PY) src/register.py
 
 ui:              ## Open the MLflow UI at http://localhost:5000
 	$(VENV)/bin/mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000
@@ -51,4 +59,4 @@ down:            ## Stop all containers
 	docker compose down
 
 clean:           ## Delete generated data, models and MLflow history
-	rm -rf data mlruns mlflow.db metrics.json serve/model.json serve/threshold.json serve/model_version.txt
+	rm -rf data reports mlruns mlflow.db metrics.json .dvc/cache .dvc/tmp serve/model.json serve/threshold.json serve/model_version.txt

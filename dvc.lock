@@ -1,0 +1,204 @@
+schema: '2.0'
+stages:
+  ingest:
+    cmd: python src/ingest.py
+    deps:
+    - path: src/ingest.py
+      hash: md5
+      md5: afd2447ac2de6abd5c2fd4529f7967dc
+      size: 845
+    - path: src/params.py
+      hash: md5
+      md5: 3c99e568b20ec4d784e88d092b539cb2
+      size: 180
+    params:
+      params.yaml:
+        ingest:
+          openml_id: 4534
+    outs:
+    - path: data/raw.csv
+      hash: md5
+      md5: 06c37813afac8baa8b1d3636f21a636c
+      size: 789147
+  preprocess:
+    cmd: python src/preprocess.py
+    deps:
+    - path: data/raw.csv
+      hash: md5
+      md5: 06c37813afac8baa8b1d3636f21a636c
+      size: 789147
+    - path: src/params.py
+      hash: md5
+      md5: 3c99e568b20ec4d784e88d092b539cb2
+      size: 180
+    - path: src/preprocess.py
+      hash: md5
+      md5: 1c84d88b98c108e3f29633decef323c1
+      size: 1607
+    params:
+      params.yaml:
+        preprocess:
+          positive_label: -1
+          val_size: 0.15
+          test_size: 0.15
+        seed: 42
+    outs:
+    - path: data/test.csv
+      hash: md5
+      md5: dc6cde85200872c5313f7a604f6c921b
+      size: 118066
+    - path: data/train.csv
+      hash: md5
+      md5: 93c1f2c593cd9ba7ad0f42c5d4bba5b7
+      size: 548972
+    - path: data/val.csv
+      hash: md5
+      md5: defd5b1ffd338724382e63a6ed7f7080
+      size: 118062
+  train:
+    cmd: python src/train.py
+    deps:
+    - path: data/test.csv
+      hash: md5
+      md5: dc6cde85200872c5313f7a604f6c921b
+      size: 118066
+    - path: data/train.csv
+      hash: md5
+      md5: 93c1f2c593cd9ba7ad0f42c5d4bba5b7
+      size: 548972
+    - path: data/val.csv
+      hash: md5
+      md5: defd5b1ffd338724382e63a6ed7f7080
+      size: 118062
+    - path: src/params.py
+      hash: md5
+      md5: 3c99e568b20ec4d784e88d092b539cb2
+      size: 180
+    - path: src/train.py
+      hash: md5
+      md5: 65ac7368179ceb19a0b3b2e73ecb11ef
+      size: 5727
+      isexec: true
+    params:
+      params.yaml:
+        seed: 42
+        train:
+          max_depth: 6
+          n_estimators: 300
+          learning_rate: 0.1
+          subsample: 0.8
+          colsample_bytree: 0.8
+          target_recall: 0.95
+    outs:
+    - path: metrics.json
+      hash: md5
+      md5: f8a70dbe6de2f6085a4c19fcd6697c6a
+      size: 187
+    - path: reports/train.json
+      hash: md5
+      md5: dbf2cc4c9c96f341561b46b56e19a71d
+      size: 85
+  register:
+    cmd: python src/register.py
+    deps:
+    - path: reports/train.json
+      hash: md5
+      md5: dbf2cc4c9c96f341561b46b56e19a71d
+      size: 85
+    - path: src/register.py
+      hash: md5
+      md5: 6e9c0f5acf8b855d7e268c6a4bb5f030
+      size: 1801
+    outs:
+    - path: reports/register.json
+      hash: md5
+      md5: 9873dfbc324f3ce2563b54ed5f310b18
+      size: 148
+  gate:
+    cmd: python src/quality_gate.py
+    deps:
+    - path: metrics.json
+      hash: md5
+      md5: f8a70dbe6de2f6085a4c19fcd6697c6a
+      size: 187
+    - path: reports/register.json
+      hash: md5
+      md5: 9873dfbc324f3ce2563b54ed5f310b18
+      size: 148
+    - path: src/params.py
+      hash: md5
+      md5: 3c99e568b20ec4d784e88d092b539cb2
+      size: 180
+    - path: src/quality_gate.py
+      hash: md5
+      md5: 7ec7f2408f4d83f820c2b3a7827a1302
+      size: 788
+      isexec: true
+    params:
+      params.yaml:
+        quality_gate:
+          test_pr_auc: 0.95
+          test_recall: 0.9
+    outs:
+    - path: reports/quality_gate.json
+      hash: md5
+      md5: 54858b335a312aee5ccea7b1adf46e26
+      size: 204
+  export:
+    cmd: python src/export_model.py
+    deps:
+    - path: reports/quality_gate.json
+      hash: md5
+      md5: 54858b335a312aee5ccea7b1adf46e26
+      size: 204
+    - path: reports/register.json
+      hash: md5
+      md5: 9873dfbc324f3ce2563b54ed5f310b18
+      size: 148
+    - path: src/export_model.py
+      hash: md5
+      md5: 615857a564d427c0bd6b0c53cdd21b70
+      size: 1093
+      isexec: true
+    outs:
+    - path: serve/model.json
+      hash: md5
+      md5: c45d7d06ec8079e2c111bcf5596a71fe
+      size: 1824110
+    - path: serve/model_version.txt
+      hash: md5
+      md5: eccbc87e4b5ce2fe28308fd9f2a7baf3
+      size: 1
+    - path: serve/threshold.json
+      hash: md5
+      md5: bbb5b0c9258da6caeb97135d5d4160f7
+      size: 33
+  drift:
+    cmd: python src/drift.py
+    deps:
+    - path: data/test.csv
+      hash: md5
+      md5: dc6cde85200872c5313f7a604f6c921b
+      size: 118066
+    - path: data/train.csv
+      hash: md5
+      md5: 93c1f2c593cd9ba7ad0f42c5d4bba5b7
+      size: 548972
+    - path: serve/model.json
+      hash: md5
+      md5: c45d7d06ec8079e2c111bcf5596a71fe
+      size: 1824110
+    - path: serve/threshold.json
+      hash: md5
+      md5: bbb5b0c9258da6caeb97135d5d4160f7
+      size: 33
+    - path: src/drift.py
+      hash: md5
+      md5: 7ecdc4db4c9d9f4182eea7dee038392d
+      size: 2219
+      isexec: true
+    outs:
+    - path: reports/drift.json
+      hash: md5
+      md5: ed6029cf39b38145ee31711a17ba91a5
+      size: 263
