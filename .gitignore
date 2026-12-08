@@ -12,7 +12,6 @@ data/
 mlruns/
 mlartifacts/
 mlflow.db
-metrics.json
 serve/model.json
 serve/threshold.json
 serve/model_version.txt

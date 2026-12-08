@@ -11,3 +11,5 @@ prometheus-client
 httpx
 pytest
 locust
+pyyaml
+dvc>=3.50,<4
